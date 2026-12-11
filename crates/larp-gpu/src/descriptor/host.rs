@@ -264,7 +264,10 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        let views = if fits(UNCAPPED_VIEWS) {
+        // vkd3d may accept a larger heap, but vodka builds replacement
+        // shaders for the portable layout (including its fixed null slot).
+        // (skuza-oss/vodka PR #204)
+        let views = if !crate::host::on_wine() && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
             PORTABLE_VIEWS
