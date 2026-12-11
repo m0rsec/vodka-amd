@@ -20,6 +20,34 @@ Testers and contributors are welcome, on Windows or other GPUs. If you find a
 fix, open a pull request. If you only have a report, open an issue with your GPU,
 driver and what you saw.
 
+## Limitations: not necessarily better than LarpCity's AMD build
+
+VODKA is built and tuned for NVIDIA. This fork makes it render correctly on AMD. It does
+not make VODKA's NVIDIA-specific work apply to AMD:
+
+- **Wave size.** NVIDIA runs 32-lane waves. RDNA under VKD3D-Proton reports 64, so the
+  shader translator takes its wave64 lowering path. Upstream does not build or test
+  that path. The partial-lane wave-sum fix in this branch patches one known gap; others
+  may remain.
+- **Replacement shaders.** The HLSL in `shaders/replace/` was written and profiled on
+  NVIDIA. On AMD it goes through DXIL -> VKD3D-Proton -> SPIR-V -> RADV/ACO, a different
+  compiler with different register use and occupancy, so its speedups may be smaller,
+  missing, or negative. One replacement (CS_FormulaOperation) had to come from larp
+  because RADV read stale typed-UAV values between rounds.
+- **Pipeline warm-up.** The warm pipeline manifest is keyed on the host wave size.
+  Entries recorded on NVIDIA (wave32) do not match on AMD, so the first runs compile
+  from scratch and take longer to load.
+- **Descriptor heap.** AMD under Wine is held to the portable 1M view heap, which the
+  replacement shaders are built for, even though RADV allows a larger one.
+- **NVIDIA-only features** do not work on AMD: DLSS, DLSS Ray Reconstruction, DLSS
+  Frame Generation via Streamline (including MFG-Unlocker), Reflex, NIS, the NVIDIA
+  driver profile and shader cache handling, and Aftermath crash dumps. Use FSR or XeSS
+  instead.
+- **Performance.** In limited testing on one CPU-bound system, frame rates were about
+  the same as LarpCity's AMD build. Long sessions showed occasional multi-second GPU
+  stalls that are still being investigated. If you want the supported AMD path, use
+  [LarpCity's AMD build](https://github.com/larpcity/larp/releases).
+
 ## Changes from upstream
 
 AMD (RADV / VKD3D-Proton) fixes and CPU-side performance work, each ported from an
