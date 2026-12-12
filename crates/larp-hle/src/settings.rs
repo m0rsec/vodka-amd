@@ -209,8 +209,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        // One of the title's sizes, by its text (`2560x1440`).
-        Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        // One of the option's sizes, or any WIDTHxHEIGHT the any-resolution
+        // patches take (vodka-amd: `larp_game::settings::output_size_text`).
+        Target::OutputSize { .. } => larp_game::settings::output_size_text(&text).map(|(w, h)| size(w, h)),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
         Target::TextureDetail | Target::FirstPerson => match text.trim() {
@@ -781,6 +782,9 @@ pub unsafe fn applying(block: *mut u8) {
                         o.number(v),
                         o.number(was)
                     ));
+                }
+                if o.def.key == "frame_rate" {
+                    larp_gpu::frame::set_cap(Some(v.round() as u32));
                 }
                 if o.def.env == Some("LARP_FRAME_RATE") && o.env.is_some() && was != v {
                     println!(

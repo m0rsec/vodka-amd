@@ -285,17 +285,43 @@ pub(crate) fn record(
         let constants = [crate::hdr::paper_white().to_bits(), flags];
         list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
         list.OMSetRenderTargets(1, Some(&target), false, None);
-        list.RSSetViewports(&[D3D12_VIEWPORT {
+        let mut vp = D3D12_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
             Width: size[0] as f32,
             Height: size[1] as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
-        }]);
+        };
+        // vodka-amd (LARP_HUD_16_9): the UI plane is laid out at 16:9 (larp-ultrawide hud_16_9); on a
+        // screen of another shape it is drawn centred at 16:9, the picture under it still the whole screen.
+        if blend && hud_16_9() {
+            let source = plane.GetDesc();
+            if source.Height > 0 && source.Width * 9 == u64::from(source.Height) * 16 {
+                vp = fit_16_9(size);
+            }
+        }
+        list.RSSetViewports(&[vp]);
         list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
         list.DrawInstanced(3, 1, 0, 0);
     }
     true
+}
+
+/// vodka-amd: whether the HUD is kept at 16:9 and centred (`LARP_HUD_16_9=1`).
+pub fn hud_16_9() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_HUD_16_9")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+    })
+}
+
+/// The largest 16:9 rectangle centred in an output of `size`: bars at the sides of a wider one, above and
+/// below a taller one.
+pub fn fit_16_9(size: [u32; 2]) -> D3D12_VIEWPORT {
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    let (fw, fh) = if w * 9.0 > h * 16.0 { (h * 16.0 / 9.0, h) } else { (w, w * 9.0 / 16.0) };
+    D3D12_VIEWPORT { TopLeftX: (w - fw) * 0.5, TopLeftY: (h - fh) * 0.5, Width: fw, Height: fh, MinDepth: 0.0, MaxDepth: 1.0 }
 }

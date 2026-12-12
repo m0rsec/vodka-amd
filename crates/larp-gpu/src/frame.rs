@@ -82,6 +82,7 @@ static LIVE_OVERRIDE_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// and shields the clock against the title's stale `SetFrameIntervalX` calls
 /// emitted during the same settings commit (#219).
 pub fn apply_live_fps(fps: Option<u32>) {
+    set_cap(fps);
     let Some(fps) = fps.filter(|&f| f > 0) else {
         LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
         LIVE_OVERRIDE_UNTIL.store(0, Ordering::Relaxed);
@@ -118,10 +119,30 @@ fn effective_interval_us(asked_us: u32) -> Duration {
     if override_us != 0 {
         LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
     }
-    match asked_us {
+    let interval = match asked_us {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
+    };
+    // vodka-amd (from larp): the title never asks for less than a sixtieth (its display mode is 60 Hz), so a
+    // frame-rate cap above 60 (the menu's 120 or 240, or LARP_FRAME_RATE up to 1000, effectively uncapped)
+    // shortens its sixtieth to that rate.
+    let cap = match CAP_FPS.load(Ordering::Relaxed) {
+        0 => std::env::var("LARP_FRAME_RATE").ok().and_then(|rate| rate.trim().parse::<u32>().ok()).unwrap_or(0),
+        fps => fps,
+    };
+    if (61..=1000).contains(&cap) && interval <= SIXTIETH {
+        interval.min(Duration::from_secs(1) / cap)
+    } else {
+        interval
     }
+}
+
+/// vodka-amd: the frame-rate cap the settings hold (0: none known yet), for [`effective_interval_us`].
+static CAP_FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// vodka-amd: the settings' frame-rate cap, from their first apply on (`None`: the title's own).
+pub fn set_cap(fps: Option<u32>) {
+    CAP_FPS.store(fps.unwrap_or(0), Ordering::Relaxed);
 }
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {

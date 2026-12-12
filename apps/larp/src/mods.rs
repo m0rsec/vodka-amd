@@ -158,7 +158,9 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
         larp_hle::settings::any_size_patches(larp_ultrawide::settle);
     }
     let res = started.res.map_or("the title's own".to_string(), |(w, h)| format!("{w}x{h}"));
-    tracing::info!(res = %res, patching = started.patching, toggled, hosted = custom.is_some(), "ultrawide on");
+    let hud_16_9 = std::env::var("LARP_HUD_16_9")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+    tracing::info!(res = %res, patching = started.patching, toggled, hosted = custom.is_some(), hud_16_9, "ultrawide on");
     match custom {
         Some(_) if toggled => eprintln!(
             "Resolution {res} is not one the title lists: its any-resolution patches (VI-Ultrawide by outcome) are on at that size; uw-options.ini is not used with a 16:10 Resolution."
@@ -179,7 +181,7 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
 /// with that size whatever the Ultrawide toggle says.
 fn unlisted_resolution() -> Option<(u32, u32)> {
     let text = std::env::var("LARP_RESOLUTION").ok()?;
-    let (w, h) = larp_game::settings::output_choice(&text)?;
+    let (w, h) = larp_game::settings::output_size_text(&text)?;
     (!larp_game::settings::title_lists(w, h)).then_some((w, h))
 }
 

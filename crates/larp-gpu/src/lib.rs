@@ -130,6 +130,7 @@ mod texlevels;
 mod texture;
 mod titleviews;
 mod planes;
+pub use planes::hud_16_9;
 mod stall;
 pub mod streamed;
 pub mod tablefill;

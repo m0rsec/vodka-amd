@@ -226,6 +226,14 @@ fn client(hwnd: *mut std::ffi::c_void) -> Option<(i32, i32)> {
 }
 
 fn norm_at(x: i32, y: i32, size: (i32, i32)) -> [f32; 2] {
+    // vodka-amd (LARP_HUD_16_9): the UI is drawn in the centred 16:9 rectangle (larp-gpu planes), so the
+    // cursor is placed within that rectangle, not the whole window.
+    if larp_gpu::hud_16_9() && size.0 > 0 && size.1 > 0 {
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let (fw, fh) = if w * 9.0 > h * 16.0 { (h * 16.0 / 9.0, h) } else { (w, w * 9.0 / 16.0) };
+        let (left, top) = ((w - fw) * 0.5, (h - fh) * 0.5);
+        return [((x as f32 - left) / fw).clamp(0.0, 1.0), ((y as f32 - top) / fh).clamp(0.0, 1.0)];
+    }
     [(x as f32 / size.0 as f32).clamp(0.0, 1.0), (y as f32 / size.1 as f32).clamp(0.0, 1.0)]
 }
 

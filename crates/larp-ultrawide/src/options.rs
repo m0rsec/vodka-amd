@@ -158,6 +158,9 @@ pub struct Options {
     /// block, the render-target heaps and the page pool itself (from that size, at stock-byte-checked sites), so
     /// those are left alone here; only the resolution, aspect and UI patches are made.
     pub hosted: bool,
+    /// vodka-amd (`LARP_HUD_16_9=1`): the HUD and menus kept in the game's own centred 16:9 window on a wider
+    /// screen (as if playing at 16:9, the picture still the full width) instead of spread to the screen's edges.
+    pub hud_16_9: bool,
 }
 
 /// `key = value` lines; `//`, `;` and `#` start a comment. Unknown keys are ignored.
@@ -270,7 +273,7 @@ fn parse(text: &str) -> Options {
             false
         }
     };
-    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, hosted: false }
+    Options { res, auto_res, fov, hud_scale, disable_upscaling, ignore_gamever, borderless, loading_fill, hosted: false, hud_16_9: false }
 }
 
 #[cfg(test)]

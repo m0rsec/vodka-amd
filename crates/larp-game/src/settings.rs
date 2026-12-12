@@ -208,6 +208,17 @@ pub fn output_choice(text: &str) -> Option<(u32, u32)> {
         .map(|c| size_of(c.value))
 }
 
+/// vodka-amd: the size a `LARP_RESOLUTION` text names: one of the
+/// Resolution option's choices, or any `WIDTHxHEIGHT` the any-resolution
+/// patches take (640-7680 x 360-4320, e.g. `5120x1440`).
+pub fn output_size_text(text: &str) -> Option<(u32, u32)> {
+    output_choice(text).or_else(|| {
+        let (w, h) = text.trim().to_ascii_lowercase().split_once('x').map(|(w, h)| (w.trim().parse::<u32>(), h.trim().parse::<u32>()))?;
+        let (w, h) = (w.ok()?, h.ok()?);
+        ((640..=7680).contains(&w) && (360..=4320).contains(&h)).then_some((w, h))
+    })
+}
+
 /// When a changed value reaches the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
@@ -412,7 +423,8 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        // vodka-amd: 120 and 240 too (the layer shortens the title's sixtieth, larp_gpu frame).
+        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("240", 240.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },

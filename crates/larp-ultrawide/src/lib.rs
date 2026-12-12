@@ -59,7 +59,13 @@ pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, hosted: Option<(u32, u3
     }
     patches::restore_exe();
     let o = match hosted {
-        Some(res) => options::Options { res: Some(res), hosted: true, ..Default::default() },
+        Some(res) => options::Options {
+            res: Some(res),
+            hosted: true,
+            hud_16_9: std::env::var("LARP_HUD_16_9")
+                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")),
+            ..Default::default()
+        },
         None => options::options(),
     };
     if o.disable_upscaling != options::DisableUpscaling::Off {

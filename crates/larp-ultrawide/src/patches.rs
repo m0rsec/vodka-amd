@@ -204,7 +204,7 @@ fn pool_px(o: &Options) -> Option<u64> {
 
 /// Resolution and aspect: preset table, pool assert, UI composite projection, default viewport, in-game screen
 /// rectangle, camera aspect (3D and cutscenes), FOV aspect factor.
-fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, hosted: bool, read: Read) -> Option<Vec<Patch>> {
+fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, hosted: bool, hud_16_9: bool, read: Read) -> Option<Vec<Patch>> {
     let (w, h) = (rx as f64, ry as f64);
     let mut p: Vec<Patch> = Vec::new();
     for i in 0..5usize {
@@ -270,7 +270,9 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
     }
     // UI_SIZE is the output size, except on Series S (flag +0xa9438f4) where +0x1de411f takes a fixed 3840x2160 and the
     // HUD came out 1.5x at 2560x1080. Always take the output size (Series X's branch).
-    p.push((0x1de411f, hex("490f44c7490f44f6"), hex("4c89f8904c89f690")));
+    // vodka-amd hud_16_9: the opposite, always the fixed 3840x2160 (Series S's branch): the UI is laid out as on a
+    // 16:9 screen and drawn 1:1 into its 4K plane, which the layer then draws centred (larp-gpu planes).
+    p.push((0x1de411f, hex("490f44c7490f44f6"), if hud_16_9 { hex("9090909090909090") } else { hex("4c89f8904c89f690") }));
     // Series S (eax) also keeps its UI plane's two buffers there (UI size; 5120x2160 at 2560x1080 failed in 82 MB).
     // Targets are padded (a 3440x1440 one takes 3456x1536): 8 bytes/px ran out at 3440x1440, so 12.
     // VODKA (`hosted`) sizes this block itself (apps/larp hooks' backbuffer_budget).
@@ -297,6 +299,9 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
             p.push((0x247ad45, expected_pool, new_pool));
         }
     }
+    // vodka-amd hud_16_9: the UI stays at 4K, so none of the UI patches below (projection, fallback size, screen
+    // rect, pixel size, narrowed window, Series S UI target) go in; the camera and aspect ones after them do.
+    if !hud_16_9 {
     let cave = ui_cave(w, h);
     p.push((CAVE, vec![0xcc; cave.len()], cave));
     let mut j = vec![0xe9];
@@ -316,6 +321,7 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
     let mov = |op: &str, v: u32| [hex(op), v.to_le_bytes().to_vec(), vec![0x90]].concat();
     p.push((0x5EB2614, [hex("448b0d"), rel(0xA9438F0, 0x5EB261B).to_vec()].concat(), mov("41b9", uh)));
     p.push((0x5EB261B, [hex("448b05"), rel(0xA9438EC, 0x5EB2622).to_vec()].concat(), mov("41b8", uw)));
+    }
     let tbl: Vec<f32> = read(ASPECT_TABLE, 32)?.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
     let aspect = (w / h) as f32;
     let mut tbl2 = tbl.clone();
@@ -495,6 +501,10 @@ fn ui_scale(w: u32, h: u32) -> f64 {
 
 /// K = UI size multiplier (UI drawn 1/K the size); None = leave the UI alone.
 fn hud_k(o: &Options) -> Option<f64> {
+    // vodka-amd hud_16_9: the UI keeps the title's own 3840x2160 layout, no scaling.
+    if o.hud_16_9 {
+        return None;
+    }
     let (rx, ry) = o.res?;
     // 4K proportions (ui_scale), then hud_scale on top: 0.8 = 20% smaller. The UI target
     // can't be wider or taller than 16384 (the largest 2D texture), so very wide screens get a slightly larger UI.
@@ -850,7 +860,7 @@ pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
     let mut p = Vec::new();
     if let Some(res) = o.res {
         let ui = ui_size(o).unwrap_or(res);
-        p.extend(resolution(res, ui, pool_px(o), o.hosted, read).ok_or_else(Vec::new)?);
+        p.extend(resolution(res, ui, pool_px(o), o.hosted, o.hud_16_9, read).ok_or_else(Vec::new)?);
     }
     if let Some(scale) = o.fov {
         p.extend(fov(scale, read).ok_or_else(Vec::new)?);
@@ -1355,7 +1365,7 @@ mod pool_tests {
     fn pool_after(cur: &str) -> Option<Vec<u8>> {
         let cur = super::hex(cur);
         let read = |at: usize, n: usize| Some(if at == 0x247ad45 { cur.clone() } else { vec![0; n] });
-        let p = super::resolution((2560, 1080), (5120, 2160), None, false, &read)?;
+        let p = super::resolution((2560, 1080), (5120, 2160), None, false, false, &read)?;
         p.into_iter().find(|x| x.0 == 0x247ad45).map(|x| x.2)
     }
 
@@ -1384,9 +1394,9 @@ mod pool_tests {
         let capacity = |at: usize| at == 0x247ad45 || at == 0x1d488ac || at == 0x193e1e3 || at == 0x193e202 || heaps.contains(&at);
         // 3840x2400 at 2/3 is past 4K's pixels: pool_px is Some, as for the heaviest 16:10 choice.
         let px = Some(3840 * 2400);
-        let unhosted = super::resolution((3840, 2400), (3840, 2400), px, false, &read).unwrap();
+        let unhosted = super::resolution((3840, 2400), (3840, 2400), px, false, false, &read).unwrap();
         assert!(unhosted.iter().any(|p| capacity(p.0)));
-        let hosted = super::resolution((3840, 2400), (3840, 2400), px, true, &read).unwrap();
+        let hosted = super::resolution((3840, 2400), (3840, 2400), px, true, false, &read).unwrap();
         assert!(!hosted.iter().any(|p| capacity(p.0)), "{:x?}", hosted.iter().map(|p| p.0).collect::<Vec<_>>());
         // The resolution and aspect patches are still made.
         assert!(hosted.iter().any(|p| p.0 == 0x224352b) && hosted.iter().any(|p| p.0 == super::FALLBACK));

@@ -62,6 +62,17 @@ open-source GPL-3.0 project and credited in its commit message:
 | Batched region checks for constant fills at list close | larpcity/larp PR #5409 (snakeed) |
 | Copies through a buffer use a reused heap | larpcity/larp PR #5404 (snakeed) |
 | Release profile with fat LTO and one codegen unit | larpcity/larp PR #5407 (snakeed) |
+| FSR on Proton: effect libraries loaded from `LARP_FSR_PATH`; the title's version retried | this fork (the loader search: also larpcity/larp) |
+| Frame-rate caps above 60 (menu 120 / 240, `LARP_FRAME_RATE` up to 1000) | this fork, after larpcity/larp |
+| Any `LARP_RESOLUTION` (`WIDTHxHEIGHT`, 640x360 to 7680x4320) | this fork |
+| 16:9 HUD on any screen shape (`LARP_HUD_16_9=1`, off by default) | this fork |
+
+FSR 4 on RDNA 4 needs the FidelityFX 4.1.x DLLs in `LARP_FSR_PATH`: the older 4.0.3 runtime refuses the
+title's FSR version (black picture under the HUD); the retry above covers it, 4.1.x accepts it outright.
+
+`LARP_HUD_16_9=1` lays the HUD and menus out as on a 16:9 screen and draws them centred: at the sides'
+centre on a wider screen (the picture still the full width), across the width on a taller one (4:3).
+Markers drawn over the world may sit slightly off on a non-16:9 screen.
 
 All credit for the layer itself goes to the larp and VODKA authors. Send fixes and
 reports for this fork here, not upstream. A fix that also helps upstream is
