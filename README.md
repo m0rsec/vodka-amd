@@ -1,77 +1,66 @@
 # vodka-amd
 
-An unofficial AMD (RDNA 3 / RDNA 4) fork of [VODKA](https://github.com/skuza-oss/vodka)
-(GPL-3.0), itself a fork of [larp](https://github.com/larpcity/larp) (GPL-3.0), an Xbox
-Series compatibility layer. Tested on Linux under Proton. It is not affiliated with or
-endorsed by either project, or by the title's developer or publisher, and has no
-releases: build it from source.
+vodka-amd is an unofficial AMD fork of [VODKA](https://github.com/skuza-oss/vodka) (by
+**skuza**), itself a fork of `larp`, an Xbox Series compatibility layer. It runs the title
+from a copy you supply. This fork makes VODKA render correctly on AMD Radeon RDNA 3 and
+RDNA 4 cards, gets FSR 4 working, and is built and tested on **Linux under Proton**.
 
-For what the layer is, its features, options and full credits, see
-[upstream VODKA's README](https://github.com/skuza-oss/vodka#readme). Everything here is
-about what this fork changes and how it was tested.
+**This repository contains no original game files, game code, game assets, saves,
+caches, DLLs or other binaries, and has no releases: build it from source.** Supply your
+own copy of the Xbox Series title. The project is independent of the title's developer
+and publisher, and is not affiliated with or endorsed by VODKA or larp. Upstream's one
+game screenshot (`.github/assets/`, not used by the build) is removed in this fork.
 
-## Performance (self-measured, not a standard benchmark)
+## Community & support
 
-RX 9070 XT + Ryzen 7 9800X3D, Linux (GE-Proton 11, RADV), 2560x1440 windowed, ray tracing on,
-FSR 4.1.2 at native render size, cap 120, frame generation off. The same hand-played run
-in both, in-game frames only:
+- Fixes and reports for this fork: [issues](https://github.com/m0rsec/vodka-amd/issues)
+  and pull requests here, not upstream. Include your GPU, driver (Mesa version), Proton
+  version and what you saw.
+- Upstream VODKA, its community and its own support links:
+  [skuza-oss/vodka](https://github.com/skuza-oss/vodka).
 
-| Build | Average fps | Median | Lowest |
-| --- | --- | --- | --- |
-| **vodka-amd** (VODKA v0.6.0 base) | **53.2** | **52.5** | **45.0** |
-| LarpCity Neo Test 6, Windows AMD build under Proton | 46.6 | 41.9 | 34.2 |
+## Requirements
 
-These are single runs on one machine, measured by the layer's own log. They are not
-comparable with other projects' published numbers, and differences under about 10% are
-within run-to-run noise.
+- **An AMD Radeon RDNA 3 or RDNA 4 card.** Tested on an RX 9070 XT (RDNA 4) and earlier
+  on RDNA 3. Other AMD generations and other vendors are untested here; on NVIDIA, use
+  upstream VODKA.
+- **Linux** with Mesa's RADV driver, and Proton started through
+  [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) (`umu-run`).
+  Tested with GE-Proton 11, whose VKD3D-Proton provides Direct3D 12, so the Microsoft
+  Agility SDK is not needed. **Windows is untested.**
+- An x86-64-v3 CPU (AVX2).
+- **AMD FidelityFX runtime DLLs, 4.1.x, which you supply yourself** (see below), for FSR.
+  Without them the title uses its own upscaler, which renders below the output size.
 
-## What it contains
+## Quick start (Linux)
 
-Only source code under GPL-3.0, the same as upstream. Like upstream, it contains no game
-files, game code, game assets, saves, shader caches, or proprietary SDK binaries. You
-supply your own legally obtained copy of the title. Upstream's one game screenshot
-(`.github/assets/`, not used by the build) is removed in this branch.
+1. Build `vodka.exe` (see "Build from source").
+2. This fork has no Linux launcher of its own, and neither has upstream VODKA. The tested
+   setup borrows LarpCity's: copy the `linux/` folder from
+   [larpcity/larp](https://github.com/larpcity/larp) (GPL-3.0) into the source tree (it
+   is not committed here). One local change to its `run.sh`: remove its default of
+   `LARP_UPSCALER=fsr` / `LARP_UPSCALER_SCALE=balanced` when `LARP_FSR_PATH` is set, so the
+   `F10` menu decides those.
+3. Copy `linux/config.example.env` to `~/.config/larp/linux.env` (or point
+   `LARP_LINUX_CONFIG` at your own) and set at least:
 
-## Testing status
+   ```sh
+   LARP_GAME_EXE="/path/to/the/title/executable"
+   LARP_HOME="/path/outside/the/repo"
+   LARP_LINUX_GPU="amd"
+   LARP_FSR_PATH='Z:\path\to\your\fsr'   # your FidelityFX DLLs, as a Wine path
+   LARP_RESOLUTION="2560x1440"              # any WIDTHxHEIGHT from 640x360 to 7680x4320
+   ```
 
-Tested only on Linux under Proton (GE-Proton 11, VKD3D-Proton, RADV/Mesa) on two AMD cards:
-
-- **RDNA 4: Radeon RX 9070 XT** (Ryzen 7 9800X3D). The main test machine since v0.6.0;
-  FSR 4 works there (see below).
-- **RDNA 3.** Earlier testing, before the FSR fixes (FSR was not running then).
-
-**Not verified on Windows.** It may work there like upstream, but nobody has checked yet.
-Testers and contributors are welcome, on Windows or other GPUs. If you find a
-fix, open a pull request. If you only have a report, open an issue with your GPU,
-driver and what you saw.
-
-## Linux setup (as tested)
-
-This fork has no Linux launcher of its own, and neither has upstream VODKA. The tested
-setup borrows LarpCity's: the `linux/` folder from
-[larpcity/larp](https://github.com/larpcity/larp) (GPL-3.0), copied into the source tree
-and not committed here. The layer is cross-built with
-[cargo-xwin](https://github.com/rust-cross/cargo-xwin) for `x86_64-pc-windows-msvc`, and
-`linux/run.sh` starts it through `umu-run`. One local change to that script: its default
-of `LARP_UPSCALER=fsr` / `LARP_UPSCALER_SCALE=balanced` when `LARP_FSR_PATH` is set is
-removed, so the `F10` menu decides those. Copy `linux/config.example.env` to
-`~/.config/larp/linux.env` (or point `LARP_LINUX_CONFIG` at your own) and set at least:
-
-```sh
-LARP_GAME_EXE="/path/to/the/title/executable"
-LARP_HOME="/path/outside/the/repo"
-LARP_LINUX_GPU="amd"
-LARP_FSR_PATH='Z:\path\to\your\fsr'   # a folder of FidelityFX DLLs you supply, as a Wine path
-LARP_RESOLUTION="2560x1440"              # any WIDTHxHEIGHT, see below
-```
+4. Run `linux/run.sh`. The first launch compiles shader pipelines from scratch and is slow.
 
 Everything else (window mode, frame-rate cap, upscaler and its render size, frame
-generation, post effects) can be left to the in-game `F10` menu, which saves it to
-`settings.ini` in `LARP_HOME`. A value set in `linux.env` overrides the menu and locks
-that row, so leave out what you want to change in game. The output size is the
-exception: it has no `settings.ini` entry, so set it with `LARP_RESOLUTION`.
+generation, post effects) is in the in-game `F10` menu, which saves it to `settings.ini`
+in `LARP_HOME`. A value set in `linux.env` overrides the menu and locks that row, so leave
+out what you want to change in game. The output size is the exception: it has no
+`settings.ini` entry, so set it with `LARP_RESOLUTION`.
 
-### FidelityFX (FSR) DLLs: you supply them
+### FidelityFX (FSR) DLLs
 
 **This repository contains no DLLs and does not redistribute any.** FSR needs AMD's
 FidelityFX runtime DLLs (`amd_fidelityfx_loader_dx12.dll`,
@@ -88,33 +77,83 @@ by you from AMD under AMD's license terms, in the folder `LARP_FSR_PATH` names.
 - On RDNA 3 the 4.1.x runtime also offers FSR 4 (without RDNA 4's FP8 hardware, so it
   costs more per frame). This is untested here.
 
-## Limitations: not necessarily better than LarpCity's AMD build
+## Performance
 
-VODKA is built and tuned for NVIDIA. This fork makes it render correctly on AMD. It does
-not make VODKA's NVIDIA-specific work apply to AMD:
+Measured on an **RX 9070 XT 16 GB** + **Ryzen 7 9800X3D**, Linux, GE-Proton 11 (RADV),
+**2560x1440** windowed, **FSR 4.1.2 at native render size**, **hardware ray tracing on**,
+**frame generation off**, frame-rate cap 120. The same hand-played run in both, in-game
+frames only (menus left out), from the layer's own `play.log` fps lines:
 
-- **Wave size.** NVIDIA runs 32-lane waves. RDNA under VKD3D-Proton reports 64, so the
-  shader translator takes its wave64 lowering path. Upstream does not build or test
-  that path. The partial-lane wave-sum fix in this branch patches one known gap; others
-  may remain.
-- **Replacement shaders.** The HLSL in `shaders/replace/` was written and profiled on
-  NVIDIA. On AMD it goes through DXIL -> VKD3D-Proton -> SPIR-V -> RADV/ACO, a different
-  compiler with different register use and occupancy, so its speedups may be smaller,
-  missing, or negative. One replacement (CS_FormulaOperation) had to come from larp
-  because RADV read stale typed-UAV values between rounds.
-- **Pipeline warm-up.** The warm pipeline manifest is keyed on the host wave size.
-  Entries recorded on NVIDIA (wave32) do not match on AMD, so the first runs compile
-  from scratch and take longer to load.
-- **Descriptor heap.** AMD under Wine is held to the portable 1M view heap, which the
-  replacement shaders are built for, even though RADV allows a larger one.
-- **NVIDIA-only features** do not work on AMD: DLSS, DLSS Ray Reconstruction, DLSS
-  Frame Generation via Streamline (including MFG-Unlocker), Reflex, NIS, the NVIDIA
-  driver profile and shader cache handling, and Aftermath crash dumps. Use FSR or XeSS
-  instead.
-- **Performance.** See "Findings" below. Long sessions on RDNA 3 showed occasional
-  multi-second GPU stalls; they have not been seen on RDNA 4 so far but were not
-  investigated further. If you want the supported AMD path, use
-  [LarpCity's AMD build](https://github.com/larpcity/larp/releases).
+| Build | Average fps | Median | Lowest |
+| --- | ---: | ---: | ---: |
+| **vodka-amd** (VODKA v0.6.0 base) | **53.2** | **52.5** | **45.0** |
+| LarpCity Neo Test 6, Windows AMD build under Proton | 46.6 | 41.9 | 34.2 |
+
+**Disclaimer:** these are single, self-measured runs on one machine, not a standard
+benchmark, and not comparable with other projects' published numbers, which use other
+scenes, settings and hardware. Treat differences under about 10% as noise. The Neo run
+was its first, so it was still compiling shader pipelines early on; vodka-amd's cache was
+warm.
+
+Per frame, the layer's own CPU work ("preparing" in the log) averaged 4.6 ms in vodka-amd
+against 5.5 ms in Neo, while vodka-amd drew about 30% more per frame. That is VODKA's
+CPU-side work (fewer command-list submissions, lock-free descriptor paths, fat LTO), plus
+v0.6.0's streaming-stall fixes, which fit its higher lowest fps.
+
+### On an RDNA 3 card
+
+For an RDNA 3 card (weaker at ray tracing), the levers in order of effect: make sure FSR
+actually runs (see "FidelityFX (FSR) DLLs"), use FSR Quality or Performance rather than native, then cut ray
+tracing (`LARP_RT=off` traces against an empty scene, so ray-traced shadows go away;
+or lower the ray-traced shadow rows on `F10`'s untested page). Untested on RDNA 3 here.
+
+## Diagnosing long frames
+
+Keep the shader cache when updating. The first launch takes longer, and on AMD the first
+runs compile pipelines from scratch (see "Limitations").
+
+The log (`play.log` in `LARP_HOME`) reports frame intervals of 65 ms or more after
+startup: search for `hitch: frame interval`. Times are in milliseconds. The preparation,
+wait and presentation counters can overlap, so adding them can overstate the delay. To
+check FSR, search for `FSR:` (see "FidelityFX (FSR) DLLs").
+
+Optional environment variables for troubleshooting, from upstream. Restart the game
+after changing one.
+
+| Variable | Effect |
+| --- | --- |
+| `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
+| `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
+| `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave it off for the smoothest first visit to a scene. |
+| `LARP_PIPELINE_BANNER=startup` | Show compilation progress only during startup. |
+| `LARP_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. |
+| `LARP_RT=off` | Trace rays against an empty scene: no ray-traced shadows, much less GPU time. |
+
+Scheduling, pipeline retention and long-frame diagnostics incorporate work from
+[recompdev/Tequila v0.1.0](https://github.com/recompdev/tequila/tree/b1bafc74a939a183e36f98b175cb277c15a50b1f)
+under the GNU GPL.
+
+## Build from source
+
+On Linux, cross-compiled for Windows with
+[cargo-xwin](https://github.com/rust-cross/cargo-xwin). Install Rust via rustup (this
+checkout pins its toolchain in `rust-toolchain.toml`) and add the
+`x86_64-pc-windows-msvc` target, then `cargo install cargo-xwin`; clang/clang-cl and lld
+come from your distribution.
+
+The Opus sources include `<Intsafe.h>`, which the SDK cargo-xwin downloads has only as
+`intsafe.h`; on a case-sensitive filesystem add a one-line alias header in a folder of
+its own (`#include <intsafe.h>` in a file named `Intsafe.h`) and pass it with `CL`:
+
+```sh
+export RUSTFLAGS="-C target-cpu=x86-64-v3"
+export CL="-I/path/to/alias-folder /clang:-march=x86-64-v3"
+cargo xwin build --profile release -p larp --target x86_64-pc-windows-msvc --xwin-arch x86_64
+```
+
+This writes `target/x86_64-pc-windows-msvc/release/vodka.exe` and compiles the
+replacement shaders into `target/shader-replace/`. The launcher (`launcher/`) and the
+Windows packaging script (`scripts/build-release.ps1`) are upstream's and untested here.
 
 ## Changes from upstream
 
@@ -155,12 +194,31 @@ The title asks for a 1/60 s frame interval whatever its own cap says. A cap abov
 The title was made for 30 to 60, so watch for physics, animation or cutscene timing
 problems above 60; none were seen in the testing above.
 
-## On an RDNA 3 card
+## Limitations: not necessarily better than LarpCity's AMD build
 
-For an RDNA 3 card (weaker at ray tracing), the levers in order of effect: make sure FSR
-actually runs (above), use FSR Quality or Performance rather than native, then cut ray
-tracing (`LARP_RT=off` traces against an empty scene, so ray-traced shadows go away;
-or lower the ray-traced shadow rows on `F10`'s untested page). Untested on RDNA 3 here.
+VODKA is built and tuned for NVIDIA. This fork makes it render correctly on AMD. It does
+not make VODKA's NVIDIA-specific work apply to AMD:
+
+- **Wave size.** NVIDIA runs 32-lane waves. RDNA under VKD3D-Proton reports 64, so the
+  shader translator takes its wave64 lowering path. Upstream does not build or test
+  that path. The partial-lane wave-sum fix in this branch patches one known gap; others
+  may remain.
+- **Replacement shaders.** The HLSL in `shaders/replace/` was written and profiled on
+  NVIDIA. On AMD it goes through DXIL -> VKD3D-Proton -> SPIR-V -> RADV/ACO, a different
+  compiler with different register use and occupancy, so its speedups may be smaller,
+  missing, or negative. One replacement (CS_FormulaOperation) had to come from larp
+  because RADV read stale typed-UAV values between rounds.
+- **Pipeline warm-up.** The warm pipeline manifest is keyed on the host wave size.
+  Entries recorded on NVIDIA (wave32) do not match on AMD, so the first runs compile
+  from scratch and take longer to load.
+- **Descriptor heap.** AMD under Wine is held to the portable 1M view heap, which the
+  replacement shaders are built for, even though RADV allows a larger one.
+- **Upstream's NVIDIA-only features** (DLSS, Reflex, Streamline frame generation and
+  the like) do nothing on AMD. Use FSR.
+- **Performance.** Long sessions on RDNA 3 showed occasional
+  multi-second GPU stalls; they have not been seen on RDNA 4 so far but were not
+  investigated further. If you want the supported AMD path, use
+  [LarpCity's AMD build](https://github.com/larpcity/larp/releases).
 
 ## Known issues / to do
 
@@ -182,9 +240,8 @@ has no binary releases; anyone who distributes a binary built from it must provi
 complete corresponding source for that build under the GPL ([GPLv3 section
 6](https://www.gnu.org/licenses/gpl-3.0.html#section6)).
 
-Not included and not covered by this license: AMD FidelityFX, NVIDIA DLSS/Streamline,
-the Microsoft Direct3D 12 Agility SDK and any other runtime you supply yourself, under
-its own vendor's terms; and the title itself, which you must own.
+Not included and not covered by this license: AMD FidelityFX and any other runtime you
+supply yourself, under its own vendor's terms; and the title itself, which you must own.
 
 ### This fork
 
