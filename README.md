@@ -28,7 +28,6 @@ game screenshot (`.github/assets/`, not used by the build) is removed in this fo
   [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) (`umu-run`).
   Tested with GE-Proton 11, whose VKD3D-Proton provides Direct3D 12, so the Microsoft
   Agility SDK is not needed. **Windows is untested.**
-- An x86-64-v3 CPU (AVX2).
 - **AMD FidelityFX runtime DLLs, 4.1.x, which you supply yourself** (see below), for FSR.
   Without them the title uses its own upscaler, which renders below the output size.
 
@@ -146,10 +145,17 @@ The Opus sources include `<Intsafe.h>`, which the SDK cargo-xwin downloads has o
 its own (`#include <intsafe.h>` in a file named `Intsafe.h`) and pass it with `CL`:
 
 ```sh
-export RUSTFLAGS="-C target-cpu=x86-64-v3"
-export CL="-I/path/to/alias-folder /clang:-march=x86-64-v3"
+export RUSTFLAGS="-C target-cpu=x86-64-v3"                        # your CPU target, see below
+export CL="-I/path/to/alias-folder /clang:-march=x86-64-v3"       # the alias, and the same target
 cargo xwin build --profile release -p larp --target x86_64-pc-windows-msvc --xwin-arch x86_64
 ```
+
+The CPU target is yours to choose: `x86-64-v3` (AVX2) is what upstream's Windows
+releases use and what this fork was tested with; `native` builds for the machine you
+build on only. A lower target (or none) should run on older CPUs but is untested
+here. Keep the `-march` in `CL`
+the same as `target-cpu`: clang-cl, unlike MSVC, needs it to compile the C sources'
+SIMD intrinsics for that target.
 
 This writes `target/x86_64-pc-windows-msvc/release/vodka.exe` and compiles the
 replacement shaders into `target/shader-replace/`. The launcher (`launcher/`) and the
