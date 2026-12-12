@@ -254,7 +254,23 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     memory("right before the FSR context is made");
     // SAFETY: the runtime's call with a chain of our descriptions, alive
     // for the call.
-    let result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    let mut result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    // vodka-amd: the title's version is its console runtime's id, which the PC runtime may
+    // not know (refused with a parameter error, 6, on Proton/RDNA4): retry with no version
+    // description, so the runtime picks its newest provider for the device (FSR 4 on RDNA4).
+    if (result != ffx::OK || context.is_null()) && version.is_some() {
+        tracing::warn!(
+            result,
+            version = format_args!("{:#x}", version.unwrap_or(0)),
+            "FSR: the title's upscaler version was refused; made again with the runtime's own pick"
+        );
+        // SAFETY: the backend's header, which `create` points to (written through that
+        // pointer so the runtime's next read sees it).
+        unsafe { (*create.header.next).next = std::ptr::null_mut() };
+        context = std::ptr::null_mut();
+        // SAFETY: as above, the chain now without the version description.
+        result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    }
     memory("right after the FSR context is made");
     if result != ffx::OK || context.is_null() {
         return refused("the runtime refused it", result);
