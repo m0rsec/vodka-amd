@@ -339,6 +339,19 @@ fn load() -> Result<String, String> {
         return Err(format!("no FidelityFX loader at {path}"));
     }
     let module = module as usize;
+    // vodka-amd: the loader finds its effect libraries by name (LoadLibraryA), which searches
+    // beside the exe, not the loader's folder: with them only in LARP_FSR_PATH it offered no
+    // versions ("no upscaler on this device"). Load them from there first, so its by-name
+    // lookups find them already in the process.
+    for effect in ["amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll"] {
+        let effect_path = format!(r"{}\{effect}", folder.trim_end_matches(['\\', '/']));
+        let w = wide(&effect_path);
+        // SAFETY: a terminated path; a missing library just leaves that effect out.
+        let loaded = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+        if loaded.is_null() {
+            tracing::warn!(path = %effect_path, "FidelityFX: an effect library is not in LARP_FSR_PATH");
+        }
+    }
     let (create, destroy, configure, query, dispatch) = (
         export(module, c"ffxCreateContext")?,
         export(module, c"ffxDestroyContext")?,
