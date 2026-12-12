@@ -376,6 +376,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1920x1200", size(1920, 1200)),
             c("1920x1080", size(1920, 1080)),
             c("1680x1050", size(1680, 1050)),
+            c("1400x1050", size(1400, 1050)),
             c("1664x936", size(1664, 936)),
             c("1280x800", size(1280, 800)),
             c("1280x720", size(1280, 720)),
@@ -838,10 +839,10 @@ mod tests {
             let (w, h) = size_of(c.value);
             assert_eq!(c.text, format!("{w}x{h}"));
             assert_eq!(output_choice(&c.text.to_uppercase()), Some((w, h)));
-            // Every size the title does not list is 16:10, inside
-            // larp-ultrawide's range (640-7680 x 360-4320).
+            // Every size the title does not list is 16:10 (or 4:3, the local
+            // 1400x1050 addition), inside larp-ultrawide's range (640-7680 x 360-4320).
             if !title_lists(w, h) {
-                assert_eq!(w * 10, h * 16, "{w}x{h}");
+                assert!(w * 10 == h * 16 || w * 3 == h * 4, "{w}x{h}");
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
             }
         }
