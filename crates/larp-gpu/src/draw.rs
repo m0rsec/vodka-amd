@@ -5099,6 +5099,7 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
+        self.rrgen_before_dispatch(list, p);
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
@@ -6067,6 +6068,18 @@ impl State {
             crate::rr::note_hit_distance(resource);
         }
     }
+    /// vodka-amd: Ray Regeneration, phase 3b ([`crate::rrgen::denoise`]): before the title's
+    /// reflection spatial filter is bound, the reflections it reads denoised; the denoiser
+    /// leaves the list in a state of its own, so the dispatch then sets the title's again.
+    fn rrgen_before_dispatch(&mut self, list: &HostList, p: &HostPipeline) {
+        if crate::rrgen::denoising() && p.stages.iter().any(|s| s.shader.hash == crate::rrgen::SPATIAL_FILTER) {
+            let found = crate::rrgen::SPATIAL_SLOTS.map(|(_, at)| self.resolve_table_resource(true, 1, at));
+            if crate::rrgen::denoise(list, &found) {
+                self.after_foreign(list);
+            }
+        }
+    }
+
     /// vodka-amd: Ray Regeneration, phase 3a ([`crate::rrgen::at_spatial_filter`]): at the
     /// title's reflection spatial filter, what it binds; at its temporal resolve, the camera.
     fn observe_rrgen_dispatch(&self, p: &HostPipeline) {
@@ -8158,6 +8171,9 @@ impl State {
                 return false;
             };
             self.last_sig = (sig_kind, sig_stride, Some(CachedSig(sig)));
+        }
+        if exec_kind == DISPATCH {
+            self.rrgen_before_dispatch(list, p);
         }
         let ran = match exec_kind {
             DRAW | INDEXED => self.prepare_with(list, p, exec_kind == INDEXED),

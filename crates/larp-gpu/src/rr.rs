@@ -511,6 +511,22 @@ pub(crate) fn gather(
     if flags & FFX_HDR == 0 {
         return fallback("colour input is not HDR");
     }
+    gather_with(list, render, map, color)
+}
+
+/// vodka-amd: the guides for FSR Ray Regeneration ([`crate::rrgen`]), made the same way at
+/// the title's reflection pass: the G-buffer converted at `render` (no colour, so no
+/// reactive mask; the hit distance only where DLSS RR noted one, which it does not on AMD).
+pub(crate) fn gather_for_rrgen(list: &HostList, render: [u32; 2]) -> Option<Guides> {
+    let map = match map() {
+        None => return fallback("LARP_RR_GBUFFER=none disables G-buffer detection"),
+        Some(Err(why)) => return fallback(&format!("LARP_RR_GBUFFER invalid: {why}")),
+        Some(Ok(map)) => map,
+    };
+    gather_with(list, render, map, None)
+}
+
+fn gather_with(list: &HostList, render: [u32; 2], map: &'static Map, color: Option<&ID3D12Resource>) -> Option<Guides> {
     let now = crate::queue::presented() + 1;
     let bound = if let Some(bound) = gbuffer::latest_for(render) {
         bound
