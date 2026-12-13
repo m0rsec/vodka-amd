@@ -361,6 +361,17 @@ fn load() -> Result<String, String> {
             tracing::warn!(path = %effect_path, "FidelityFX: an effect library is not in LARP_FSR_PATH");
         }
     }
+    // vodka-amd: FSR Ray Regeneration (`crate::rrgen`), optional: loaded the same way when
+    // it is there; missing, it is only worth a line when it was asked for.
+    {
+        let effect_path = format!(r"{}\amd_fidelityfx_denoiser_dx12.dll", folder.trim_end_matches(['\\', '/']));
+        let w = wide(&effect_path);
+        // SAFETY: a terminated path; a missing library just leaves the denoiser out.
+        let loaded = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+        if loaded.is_null() && crate::rrgen::mode() != crate::rrgen::Mode::Off {
+            tracing::warn!(path = %effect_path, "FidelityFX: LARP_FSR_RAYREGEN is set but the denoiser library is not in LARP_FSR_PATH");
+        }
+    }
     let (create, destroy, configure, query, dispatch) = (
         export(module, c"ffxCreateContext")?,
         export(module, c"ffxDestroyContext")?,
@@ -385,5 +396,9 @@ fn load() -> Result<String, String> {
     };
     let upscaler = names(CREATE_UPSCALE);
     let framegeneration = names(CREATE_FRAMEGENERATION);
-    Ok(format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"))
+    let denoiser = names(crate::rrgen::CREATE_DENOISER);
+    Ok(format!(
+        "FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}; \
+         ray regeneration versions {denoiser}"
+    ))
 }

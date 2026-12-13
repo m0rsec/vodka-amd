@@ -1,0 +1,105 @@
+# FSR Ray Regeneration in vodka-amd: hand-off notes
+
+Branch: `ray-regeneration` (based on `vodka-amd` at the v0.7.0 merge, 74b1d7c).
+Goal: AMD's learned denoiser (FSR "Redstone" Ray Regeneration) for the title's ray-traced
+reflections, as the AMD counterpart of VODKA's DLSS Ray Reconstruction (`crates/larp-gpu/src/rr.rs`).
+Why: at upscaled render sizes the title's reflections are low resolution, noisy and ghost
+(the title smooths them over many frames), and thin geometry such as power cables shimmers.
+
+**Status: phase 1 of 4 is done (bindings and probe). Nothing changes the picture yet.**
+Off by default; with `LARP_FSR_RAYREGEN` unset the build behaves exactly like `vodka-amd`.
+
+## Hardware
+
+- Needs an **RX 9000 series card** (RDNA 4), D3D12 SM 6.6, Windows 11 reported
+  (`denoising.md`, "Requirements"). Develop and test on the **RX 9070 XT + 9800X3D** PC.
+- On RDNA 3 (the RX 7900 GRE PC) the runtime refuses the context, and the probe says so.
+  Phase 2 (finding the title's reflection textures) does not need RDNA 4 and can be done on
+  either PC.
+
+## Picking it up on the 9070 XT PC
+
+1. `git fetch fork && git switch ray-regeneration` (fork = github.com/m0rsec/vodka-amd).
+2. Get `amd_fidelityfx_denoiser_dx12.dll` from the FSR SDK **v2.4.0** release
+   (GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, `Kits/FidelityFX/signedbin/`). Use that release's
+   `amd_fidelityfx_loader_dx12.dll` with it. Put both in the `LARP_FSR_PATH` folder next to
+   the upscaler and frame generation DLLs. Don't commit DLLs (README: none are redistributed).
+3. Build as usual, then run with `LARP_FSR_RAYREGEN=probe` in the env file.
+4. In `play.log`, look for:
+   - `FidelityFX loader ...; ray regeneration versions X`: the runtime sees the denoiser.
+   - `FSR Ray Regeneration probe: a denoiser context (indirect specular) was made` (success,
+     with the provider version and memory use) or `...the runtime refused...` (with the code).
+   If it is refused on the 9070 XT, check that Proton reports Windows 11 to `vodka.exe`
+   (the launch layer sets `HKCU\Software\Wine\AppDefaults\vodka.exe` Version=win11), and try
+   `PROTON_FSR4_UPGRADE=1`. Whether the denoiser runs under vkd3d-proton at all is the first
+   open question.
+
+## How AMD's denoiser differs from DLSS Ray Reconstruction
+
+DLSS RR takes the **finished noisy frame** plus guides and upscales it. AMD's denoiser
+(`ffx_denoiser.h`, API 1.2.1) takes **each ray-traced signal separately at render size,
+before compositing**. For reflections that is the indirect specular signal:
+
+- input: RGB = noisy reflection radiance, A = ray hit distance; output: denoised, same layout.
+- shared guides (`ffxDispatchDescDenoiser`): signed linear depth; motion vectors (RG =
+  previous UV - current UV, B = linear depth delta); normals (RG octahedral, B linear
+  roughness, A material type 0-3); specular albedo and diffuse albedo (sqrt-encoded unless
+  `NON_ENCODED_ALBEDO`); jitter in pixels; camera position delta; view and unjittered
+  projection matrices (row-major, row vectors); linear depth bounds; render size;
+  frame index (previous + 1, anything else resets history).
+
+So the port hooks **inside** the frame, between the title's reflection trace and its
+composite, not at the upscaler as DLSS RR does.
+
+## What VODKA already has that the port reuses
+
+- `crates/larp-game/src/lib.rs`, `KnownBuild::denoiser_filters` / `denoiser_histories`:
+  code patches that turn off the title's reflection spatial filter, blur, and history
+  (history length 1, camera cut each frame). With these applied, the title composites the
+  raw noisy reflections, which is where our denoised output goes.
+- `crates/larp-gpu/src/rr.rs` and `rr/convert.rs`: guides already made from the title's
+  G-buffer: diffuse albedo, specular albedo (`EnvBRDFApprox2`), world normals (decoded from
+  24-bit octahedral) and linear roughness (`1 - gloss`). AMD wants them packed differently
+  (normals and roughness in one texture, albedo sqrt-encoded): a small repack pass, or a
+  variant of the convert shaders.
+- `crates/larp-gpu/src/draw.rs`, `observe_rr_dispatch`: the title's compute shader
+  `63381c3250b287fa` binds the **specular hit distance** (table slot 56); `71883e40620a567a`
+  carries the camera's view words (`rr::note_view`). These are the starting points for
+  finding the reflection pass.
+- `crates/larp-gpu/src/ffx.rs`: the FidelityFX loader, now also loading the denoiser.
+
+## Phases
+
+1. **Bindings and probe (done).** `crates/larp-gpu/src/rrgen.rs`: the API's structures,
+   layouts checked against the SDK's C headers with clang (compile-time asserts), library
+   loading, and a startup probe (`LARP_FSR_RAYREGEN=probe`).
+2. **Find the reflection signal (either PC).** From `63381c3250b287fa` (its hit-distance
+   binding), identify the noisy reflection radiance texture the trace writes and the pass
+   that composites it. Log their formats and sizes, and check whether they're at render size
+   or a fraction of it (the "low resolution" the user sees). Confirm the radiance and hit
+   distance can be combined into RGB+A (or copy them into one RGBA16F texture).
+3. **Dispatch (9070 XT).** `LARP_FSR_RAYREGEN=1`: apply the title's denoiser patches as RR
+   does, then after the trace pass and before the composite, record one denoiser dispatch
+   (indirect specular) with the guides, writing into the texture the composite reads.
+   Create the context once at the reflection target's size (not per frame). Reset history
+   on camera cuts. Linear depth comes from the title's depth and the projection; the camera
+   delta comes from the view words.
+4. **Tune and expose.** A settings entry (`ray_regeneration`, off/on) next to
+   `ray_reconstruction`; key/value tuning (`STABILITY_BIAS`, `DISOCCLUSION_THRESHOLD`);
+   measure the cost; README section.
+
+## Open questions
+
+- Does the denoiser run under vkd3d-proton/RADV on RDNA 4? (Phase 1 answers this.)
+- Is the title's reflection trace at render size, or half/quarter size? AMD's denoiser
+  wants render size; a lower-res signal may need an upsample first, or a context made at that size.
+- Material type: the title's G-buffer may have a material ID to map onto AMD's 0-3, or use 0.
+- Hit distance format: AMD expects world-space distance in A; check the title's units.
+- Order against FSR upscaling: the denoiser runs at render size, before FSR, so FSR then
+  upscales the cleaner picture.
+
+## Testing rules (from the user)
+
+- Frame generation stays off. Don't change in-game settings for tests; use env variables.
+- Keep the user's saves: the save folder is a symlink to a shared Syncthing save, backed up
+  before every launch.
