@@ -91,7 +91,7 @@ fn should_format_pass_key(logged: bool, probe_active: bool) -> bool {
 /// The probe observes all passes. Normal tracking needs a depth view and
 /// exactly the configured number of color slots, including null slots.
 pub(crate) fn active(targets: usize, has_depth: bool) -> bool {
-    probe_frames().is_some() || tracking_map(targets, has_depth && super::ready(), super::map).is_some()
+    probe_frames().is_some() || tracking_map(targets, has_depth && (super::ready() || crate::rrgen::gathering()), super::map).is_some()
 }
 
 // Only the parsed layout is fixed for the run. Recheck readiness at each
@@ -260,7 +260,8 @@ fn record_probe(frame: u64, slots: &[Slot], depth_resource: usize, depth_format:
 
 /// Inspects an `OMSetRenderTargets` binding with `(resource_address, rtv_view_format)` per slot.
 pub(crate) fn bound(slots: &[(usize, u32)], depth_resource: usize, depth_format: u32, complete: bool) {
-    let eligible = complete && depth_resource != 0 && super::ready();
+    // vodka-amd: Ray Regeneration (phase 3a) gathers the G-buffer too.
+    let eligible = complete && depth_resource != 0 && (super::ready() || crate::rrgen::gathering());
     let map = tracking_map(slots.len(), eligible, super::map).filter(|map| {
         slots.iter().zip(&map.pass).all(|(&(resource, format), &expected)| {
             if resource == 0 { expected == 0 } else { expected != 0 && (format == 0 || format == expected) }

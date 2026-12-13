@@ -445,6 +445,19 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 vectors_at_output: ctx_flags & DISPLAY_RESOLUTION_MV != 0,
             },
         );
+        // vodka-amd: Ray Regeneration (phase 3a) gathers the same, for the next frame's
+        // reflections.
+        crate::rrgen::note_upscale(crate::rrgen::Upscale {
+            depth: named[1] as usize,
+            vectors: named[2] as usize,
+            render: title.render,
+            vectors_scale: title.vectors_scale,
+            jitter: title.jitter,
+            planes: title.planes,
+            fov: title.fov,
+            depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
+            frame: crate::queue::presented() + 1,
+        });
     });
     if !ran {
         SKIPPED.fetch_add(1, Relaxed);

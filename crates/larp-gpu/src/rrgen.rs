@@ -16,7 +16,11 @@
 //!
 //! Phase 1 (this file): load the library, the API's structures (layouts checked against
 //! the SDK's C headers with clang, see the tests), and a probe at startup that says
-//! whether a context can be made on this card. `LARP_FSR_RAYREGEN=probe` (or `1`) runs it.
+//! whether a context can be made on this card. `LARP_FSR_RAYREGEN=probe` runs it.
+//!
+//! Phase 3a (`LARP_FSR_RAYREGEN=1`): the probe, and at the title's reflection spatial filter
+//! a log line of what a dispatch there would take (the filter's bindings, the FSR inputs,
+//! the camera, the G-buffer). Nothing is recorded yet.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -179,12 +183,16 @@ pub enum Mode {
     Off,
     /// Make a context once at startup, say what happened, and destroy it.
     Probe,
+    /// The probe, and (phase 3a) gather what a dispatch needs at the title's reflection
+    /// spatial filter, saying what was found. The picture does not change yet.
+    Gather,
 }
 
 pub fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("LARP_FSR_RAYREGEN").ok().as_deref().map(str::trim) {
-        Some("probe" | "1" | "on") => Mode::Probe,
+        Some("probe") => Mode::Probe,
+        Some("1" | "on" | "gather") => Mode::Gather,
         _ => Mode::Off,
     })
 }
@@ -251,4 +259,134 @@ pub fn probe(max_render: [u32; 2]) {
              reported, and amd_fidelityfx_denoiser_dx12.dll in LARP_FSR_PATH)"
         );
     }
+}
+
+// Phase 3a: gathering. What a denoiser dispatch at the title's reflection spatial filter
+// (`SpatialFilter_Std`, `63381c3250b287fa`) would take, collected from three places in the
+// frame, and said in the log. Nothing is recorded; the picture does not change.
+
+/// Whether phase 3a's gathering runs (`LARP_FSR_RAYREGEN=1`).
+pub(crate) fn gathering() -> bool {
+    mode() == Mode::Gather
+}
+
+/// The title's reflection spatial filter: its program hash and the table-1 entries it binds
+/// (dword offsets), as found in a capture (`docs/RAY-REGENERATION.md`, phase 2 findings).
+pub(crate) const SPATIAL_FILTER: &str = "63381c3250b287fa";
+pub(crate) const SPATIAL_SLOTS: [(&str, u32); 9] = [
+    ("radiance", 64),
+    ("hit distance", 56),
+    ("guide s1+16", 16),
+    ("guide s1+24", 24),
+    ("guide s1+32", 32),
+    ("guide s1+40", 40),
+    ("guide s1+48", 48),
+    ("output s1+72", 72),
+    ("output s1+80", 80),
+];
+/// The title's temporal resolve, whose constants hold the camera ([`crate::rr::note_view`]).
+pub(crate) const TEMPORAL_RESOLVE: &str = "71883e40620a567a";
+
+/// The upscaler's inputs as the title last gave them to FSR ([`note_upscale`]): depth,
+/// motion vectors and the camera, the frame (`presented() + 1`) they came at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Upscale {
+    pub depth: usize,
+    pub vectors: usize,
+    pub render: [u32; 2],
+    pub vectors_scale: [f32; 2],
+    pub jitter: [f32; 2],
+    pub planes: [f32; 2],
+    pub fov: f32,
+    pub depth_inverted: bool,
+    pub frame: u64,
+}
+
+static UPSCALE: std::sync::Mutex<Option<Upscale>> = std::sync::Mutex::new(None);
+static VIEW: std::sync::Mutex<Option<(crate::rr::View, u64)>> = std::sync::Mutex::new(None);
+
+/// At the title's FSR dispatch.
+pub(crate) fn note_upscale(u: Upscale) {
+    if gathering() {
+        *UPSCALE.lock().unwrap_or_else(|e| e.into_inner()) = Some(u);
+    }
+}
+
+/// At the title's temporal resolve: its constants' words.
+pub(crate) fn note_view(words: &[u32]) {
+    if let Some(view) = crate::rr::View::of_constants(words) {
+        *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some((view, crate::queue::presented() + 1));
+    }
+}
+
+/// A title texture's size and format, from its host copy.
+fn described(resource: usize) -> String {
+    if resource == 0 {
+        return "none".to_owned();
+    }
+    match crate::resource::host_side(resource as crate::object::This) {
+        Some((host, _)) => {
+            // SAFETY: a live resource.
+            let d = unsafe { host.texture.GetDesc() };
+            format!("{}x{} f{}", d.Width, d.Height, d.Format.0)
+        }
+        None => "no host copy".to_owned(),
+    }
+}
+
+/// At the title's reflection spatial filter: what it binds (`found`, in [`SPATIAL_SLOTS`]
+/// order) and what else a dispatch would need, said at its 1st, 120th and 1200th time.
+pub(crate) fn at_spatial_filter(found: &[Option<usize>; SPATIAL_SLOTS.len()]) {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    let n = SEEN.fetch_add(1, Relaxed) + 1;
+    if ![1, 120, 1200].contains(&n) {
+        return;
+    }
+    let frame = crate::queue::presented() + 1;
+    let slots: Vec<String> = SPATIAL_SLOTS
+        .iter()
+        .zip(found)
+        .map(|((name, _), r)| format!("{name}: {}", r.map_or_else(|| "unbound".to_owned(), described)))
+        .collect();
+    let upscale = *UPSCALE.lock().unwrap_or_else(|e| e.into_inner());
+    let upscale = upscale.map_or_else(
+        || "none yet".to_owned(),
+        |u| {
+            format!(
+                "{} frame(s) old: depth {} ({}), vectors {}, render {}x{}, vectors scale {:?}, jitter {:?}, \
+                 planes {:?}, fov {}, depth inverted {}",
+                frame.saturating_sub(u.frame),
+                described(u.depth),
+                if u.depth_inverted { "inverted" } else { "not inverted" },
+                described(u.vectors),
+                u.render[0],
+                u.render[1],
+                u.vectors_scale,
+                u.jitter,
+                u.planes,
+                u.fov,
+                u.depth_inverted
+            )
+        },
+    );
+    let view = *VIEW.lock().unwrap_or_else(|e| e.into_inner());
+    let view = view.map_or_else(
+        || "none yet".to_owned(),
+        |(v, at)| format!("{} frame(s) old, position {:?}, scale {:?}", frame.saturating_sub(at), v.position, v.scale),
+    );
+    let gbuffer = crate::rr::gbuffer::latest().map_or_else(
+        || "none (G-buffer tracking found no pass matching the map)".to_owned(),
+        |b| {
+            let slots: Vec<String> = b.slots.iter().map(|&r| described(r)).collect();
+            format!("{} frame(s) old, {}x{}, targets {slots:?}", frame.saturating_sub(b.frame), b.size[0], b.size[1])
+        },
+    );
+    tracing::info!(
+        time = n,
+        frame,
+        "FSR Ray Regeneration gather (phase 3a, the picture is unchanged): at the reflection spatial filter: {}; \
+         FSR inputs: {upscale}; camera: {view}; G-buffer: {gbuffer}",
+        slots.join(", ")
+    );
 }
