@@ -6,7 +6,7 @@ reflections, as the AMD counterpart of VODKA's DLSS Ray Reconstruction (`crates/
 Why: at upscaled render sizes the title's reflections are low resolution, noisy and ghost
 (the title smooths them over many frames), and thin geometry such as power cables shimmers.
 
-**Status: phase 1 of 4 is done (bindings and probe). Nothing changes the picture yet.**
+**Status: phases 1 and 2 of 4 are done (bindings and probe; reflection signal found). Nothing changes the picture yet.**
 Off by default; with `LARP_FSR_RAYREGEN` unset the build behaves exactly like `vodka-amd`.
 
 ## Hardware
@@ -87,6 +87,45 @@ composite, not at the upscaler as DLSS RR does.
 4. **Tune and expose.** A settings entry (`ray_regeneration`, off/on) next to
    `ray_reconstruction`; key/value tuning (`STABILITY_BIAS`, `DISOCCLUSION_THRESHOLD`);
    measure the cost; README section.
+
+## Phase 2 findings (one captured frame, native 2560x1440, FSR Native AA)
+
+Probe on the RX 9070 XT (GE-Proton 11-16, vkd3d-proton, RADV): context made, denoiser 1.2.1,
+461 MB at 2560x1440. (`runs` prints `?`: the provider-version query does not answer for the
+denoiser context; cosmetic.)
+
+The title's reflection chain, in order (all compute; DXGI formats in brackets):
+
+1. `7168dd781ca7efb9` CS_RayPrePass_Opaque_SSR: writes the **hit distance**, 1280x720 [41 R32_FLOAT].
+2. `03e3e26783a5799b` CS_RayBudgeting_Cull_RayBinning, then `6d7fe7745ab9c6d8`
+   RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar: the trace (reads the hit distance).
+3. About eight shading shaders, one per material bin (`2bf91065944bcff4`, `b2ff2ef0d6c98dd7`,
+   `6a19b6c520023886`, `a7d9b706b3465142`, `f32e9279590aa073`, `501f0865fdf45dfd`,
+   `9cfd9c092e1d5a97`, `2582aab1c7e668e5`): write the **reflection radiance**, 1280x720
+   [26 R11G11B10_FLOAT]. It is **sparse**: only the pixels the budget gave a ray hold light.
+4. `63381c3250b287fa` SpatialFilter_Std and `ff6fdf23ce0b9048` SpatialFilter: read the radiance
+   (s1+64) and hit distance (s1+56) plus half-res guides (s1+16 1280x720 [34 R16G16_FLOAT],
+   s1+24 and s1+32 1280x720 [42 R32_UINT], s1+40 2560x1440 [44], s1+48 2560x1440 [87]); write
+   2560x1440 [26] (s1+72) and 2560x1440 [10 R16G16B16A16_FLOAT] (s1+80; only its top-left
+   1280x720 held data at the end of the frame, sparse in R: likely a ray mask).
+5. `71883e40620a567a` TemporalResolve2_Opaque_FrameStatistics: reads both (s1+104, s1+16) and
+   accumulates over frames; the composite follows.
+
+So the reflections are **traced at half resolution even at native** (1280x720 for 2560x1440):
+the "low resolution" seen in game. Resource ids in a capture change per run; the shader hashes
+and table slots are what to key on.
+
+Phase 3 options:
+- **A (recommended first try):** denoise at half resolution, before SpatialFilter: pack radiance
+  (RGB) and hit distance (A) into one 1280x720 RGBA16F, make the context at 1280x720, feed
+  guides at that size (the half-res ones SpatialFilter already binds may serve; else downsample
+  depth/normals/motion), write the result back into the radiance texture. The title's spatial
+  upsample and temporal resolve then work on a clean signal (its history can stay at first).
+- **B:** denoise at full size after an upsample: needs the sparse signal filled first, and loses
+  the title's half-res guides.
+- Main risk for both: the input is sparse (ray budget), while AMD's denoiser expects one sample
+  per pixel. Check how it handles empty pixels, or fill them first (the title's own fill is the
+  spatial filter).
 
 ## Open questions
 
