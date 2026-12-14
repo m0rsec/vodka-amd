@@ -454,17 +454,23 @@ fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
     // when Ray Reconstruction is active: disabling the reflection spatial
     // filters causes car-window red/salmon reflection artifacts and up to
     // 16-34% reflective-scene GPU regressions (PR #930 A/B). Explicit opt-in
-    // remains available via `LARP_TITLE_DENOISERS=0` or `=reflections`.
+    // remains available via `LARP_TITLE_DENOISERS=0` or `=reflections`; `=histories` turns
+    // off only the reflections' temporal history.
     let (why, lists): (&str, &[&[larp_game::CodePatch]]) = if setting == "0" {
         ("LARP_TITLE_DENOISERS=0", &[build.denoiser_filters, build.denoiser_histories])
     } else if setting.eq_ignore_ascii_case("reflections") {
         ("LARP_TITLE_DENOISERS=reflections", &[build.denoiser_filters])
+    } else if setting.eq_ignore_ascii_case("histories") {
+        // vodka-amd: only the reflections' temporal history (not the GI's), keeping the
+        // spatial filter, which FSR Ray Regeneration denoises in front of (`rrgen`).
+        ("LARP_TITLE_DENOISERS=histories", &[build.denoiser_histories])
     } else {
         ("", &[])
     };
+    let only_reflections = setting.eq_ignore_ascii_case("histories");
     let mut patched = 0usize;
     for list in lists {
-        for p in *list {
+        for p in list.iter().filter(|p| !only_reflections || p.name.starts_with("reflections:")) {
             // SAFETY: checked `expect` bytes inside the mapped title image before title threads start.
             match unsafe { larp_loader::patch(base + p.rva, p.expect, p.write) } {
                 Ok(()) => patched += 1,
