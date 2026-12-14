@@ -392,23 +392,24 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 
 /// Diagnostics: F6 captures the next frame with its targets
 /// (`larp_gpu::capture::key`); F8, while the pass recorder is on
-/// (`larp_gpu::passrec`), starts or stops its continuous recording. The
-/// title is not given a key taken here.
+/// (`larp_gpu::passrec`), starts or stops its continuous recording; F11,
+/// while FSR Ray Regeneration denoises (`larp_gpu::rrgen`), turns it off and
+/// on, to compare. The title is not given a key taken here.
 #[cfg(feature = "diagnostics")]
 fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
-    const KEYS: [u8; 2] = [0x75, 0x77];
-    static HELD: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
-    let taken = [true, larp_gpu::passrec::on()];
+    const KEYS: [u8; 3] = [0x75, 0x77, 0x7A];
+    static HELD: [std::sync::atomic::AtomicBool; 3] = [const { std::sync::atomic::AtomicBool::new(false) }; 3];
+    let taken = [true, larp_gpu::passrec::on(), larp_gpu::rrgen::denoise_toggles()];
     for (i, key) in KEYS.into_iter().enumerate() {
         if !taken[i] {
             continue;
         }
         let held = keys.iter().any(|k| k.virtual_key == key);
         if HELD[i].swap(held, Ordering::Relaxed) != held && held {
-            if i == 0 {
-                larp_gpu::capture::key();
-            } else {
-                larp_gpu::passrec::key();
+            match i {
+                0 => larp_gpu::capture::key(),
+                1 => larp_gpu::passrec::key(),
+                _ => larp_gpu::rrgen::toggle(),
             }
         }
     }

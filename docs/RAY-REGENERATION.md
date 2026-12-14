@@ -6,7 +6,7 @@ reflections, as the AMD counterpart of VODKA's DLSS Ray Reconstruction (`crates/
 Why: at upscaled render sizes the title's reflections are low resolution, noisy and ghost
 (the title smooths them over many frames), and thin geometry such as power cables shimmers.
 
-**Status: phases 1 and 2 of 4 are done (bindings and probe; reflection signal found). Nothing changes the picture yet.**
+**Status: phases 1 and 2 of 4 are done; phase 3 denoises the reflections (off by default; `LARP_FSR_RAYREGEN=2`) and is being tuned.**
 Off by default; with `LARP_FSR_RAYREGEN` unset the build behaves exactly like `vodka-amd`.
 
 ## Hardware
@@ -126,6 +126,38 @@ Phase 3 options:
 - Main risk for both: the input is sparse (ray budget), while AMD's denoiser expects one sample
   per pixel. Check how it handles empty pixels, or fill them first (the title's own fill is the
   spatial filter).
+
+## Phase 3 findings (native 2560x1440, FSR 4.1.2 Native AA)
+
+3a (gather) and 3b (denoise) work: the denoiser runs at the reflections' 1280x720 before the
+title's own SpatialFilter, writes back into the title's radiance, and keeps the picture intact.
+Diagnostics builds add:
+
+- **F11** turns denoising off and on while `LARP_FSR_RAYREGEN=2`, to compare.
+- **Raw dump**: touch a file named `rrgen` in the capture folder (`LARP_CAPTURE`). The next
+  denoised frame writes the title's radiance and hit distance, the six packed guides, the
+  denoiser's output and the written-back radiance as `rrgen-<frame>-<name>-<w>x<h>-f<fmt>.raw`.
+- **`LARP_RRGEN_KEYS`**, e.g. `max_radiance=8,clip_k=50`, overrides the denoiser's float
+  settings (`normal_strength`, `stability_bias`, `max_radiance`, `clip_k`, `kernel_relaxation`,
+  `disocclusion`). Every launch logs the defaults: 1, 1, 65504, 50, 0, 0.01.
+
+What the dumps showed:
+
+- The radiance is dense, not sparse: under 1% of texels have no hit. It is noisy, with rare
+  very bright speckles (around 50-70 where the median is 0.1). The guides are in range.
+- With the defaults, once history settles, the denoiser keeps energy and colour (98-101%).
+- `clip_k` is a standard-deviation clip: lower is stricter. `clip_k=4` collapsed highlights
+  to about 1 and shifted their colour.
+- With denoising on, rough floors lit by a window take a cool lilac sheen that stock does not
+  have. The denoiser keeps the colour, so the likely cause is the title's later filters:
+  they discard the bright speckles as noise, but the denoised, spread-out energy passes
+  them. Candidates: cap `max_radiance`, or bypass the title's filters (next).
+- Reflections are sharper than stock. The dark specks at a rug edge are also in stock.
+- Wires and other non-reflective detail are untouched: this denoiser does not upscale or
+  anti-alias, unlike DLSS RR. Wire shimmer at FSR Performance is FSR 4's.
+- The stock game has a fuzzy halo around objects. The next step is to bypass the title's own
+  reflection filters (as the DLSS RR path's `denoiser_filters`/`denoiser_histories` do), so
+  the denoiser's output reaches the picture directly.
 
 ## Open questions
 

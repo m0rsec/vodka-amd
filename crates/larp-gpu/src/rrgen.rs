@@ -277,9 +277,25 @@ pub(crate) fn gathering() -> bool {
     matches!(mode(), Mode::Gather | Mode::Denoise)
 }
 
-/// Whether phase 3b's denoising runs (`LARP_FSR_RAYREGEN=2`).
+/// Whether phase 3b's denoising runs (`LARP_FSR_RAYREGEN=2`, and not turned off by
+/// [`toggle`]).
 pub(crate) fn denoising() -> bool {
+    mode() == Mode::Denoise && !OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Turned off by the comparison key ([`toggle`]).
+static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the comparison key ([`toggle`]) is taken: while `LARP_FSR_RAYREGEN=2`.
+pub fn denoise_toggles() -> bool {
     mode() == Mode::Denoise
+}
+
+/// The comparison key (F11, diagnostics builds): denoising off, or on again (its history
+/// starts over).
+pub fn toggle() {
+    let off = !OFF.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+    tracing::info!(on = !off, "FSR Ray Regeneration: denoising turned {} (F11)", if off { "off" } else { "on" });
 }
 
 /// The title's reflection spatial filter: its program hash and the table-1 entries it binds
@@ -640,7 +656,67 @@ fn make_denoiser(size: [u32; 2]) -> Result<Denoiser, String> {
     if result != ffx::OK || context.is_null() {
         return Err(format!("ffxCreateContext refused ({result})"));
     }
+    configure_keys(api, &mut context);
     Ok(Denoiser { context: std::sync::Mutex::new(context), size })
+}
+
+/// `ffxConfigureDescDenoiserKeyValue`.
+#[repr(C)]
+struct ConfigureKeyValue {
+    header: Header,
+    key: u64,
+    count: u64,
+    data: *const c_void,
+}
+
+/// `FfxApiConfigureDenoiserKey`'s float settings, by the names `LARP_RRGEN_KEYS` uses.
+const KEYS: [(&str, u64); 6] = [
+    ("normal_strength", 1),
+    ("stability_bias", 2),
+    ("max_radiance", 3),
+    ("clip_k", 4),
+    ("kernel_relaxation", 5),
+    ("disocclusion", 6),
+];
+
+/// Overrides the denoiser's settings from `LARP_RRGEN_KEYS`, a comma-separated list of
+/// `name=value` (names in [`KEYS`]), e.g. `max_radiance=16,clip_k=3`.
+fn configure_keys(api: &ffx::Api, context: &mut ffx::Context) {
+    // The runtime's defaults (`FFX_API_QUERY_DESC_TYPE_DENOISER_GET_DEFAULT_KEYVALUE`), logged.
+    let mut defaults = Vec::new();
+    for &(name, key) in &KEYS {
+        let mut value = f32::NAN;
+        let mut query = ConfigureKeyValue {
+            header: Header { kind: EFFECT | 0x81, next: std::ptr::null_mut() },
+            key,
+            count: 1,
+            data: (&raw mut value).cast_const().cast(),
+        };
+        // SAFETY: a live context; the description and the value it is written to outlive the call.
+        let result = unsafe { (api.query)(context, &mut query.header) };
+        defaults.push(format!("{name}={value} ({result})"));
+    }
+    tracing::info!(defaults = defaults.join(", "), "FSR Ray Regeneration: denoiser settings' defaults");
+    let Ok(list) = std::env::var("LARP_RRGEN_KEYS") else { return };
+    for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        let parsed = item.split_once('=').and_then(|(name, value)| {
+            let key = KEYS.iter().find(|k| k.0 == name.trim())?.1;
+            Some((key, value.trim().parse::<f32>().ok()?))
+        });
+        let Some((key, value)) = parsed else {
+            tracing::warn!(item, "FSR Ray Regeneration: LARP_RRGEN_KEYS item not understood");
+            continue;
+        };
+        let configure = ConfigureKeyValue {
+            header: Header { kind: CONFIGURE_DENOISER_KEYVALUE, next: std::ptr::null_mut() },
+            key,
+            count: 1,
+            data: (&raw const value).cast(),
+        };
+        // SAFETY: a live context; the description and its value outlive the call.
+        let result = unsafe { (api.configure)(context, &configure.header) };
+        tracing::info!(item, result, "FSR Ray Regeneration: denoiser setting overridden");
+    }
 }
 
 /// What the denoising keeps between frames.
@@ -795,6 +871,8 @@ fn matrices(view: &crate::rr::View, position: [f32; 3], near: f32, far: f32) -> 
 pub(crate) fn denoise(list: &HostList, found: &[Option<usize>; SPATIAL_SLOTS.len()]) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     let frame = crate::queue::presented() + 1;
+    #[cfg(feature = "diagnostics")]
+    write_pending(frame);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if kept.failed {
         return false;
@@ -939,6 +1017,13 @@ pub(crate) fn denoise(list: &HostList, found: &[Option<usize>; SPATIAL_SLOTS.len
         [size[0], size[1], full[0], full[1], near.to_bits(), far.to_bits(), 0, 0, 0, 0, 0, 0];
     let groups = [size[0].div_ceil(GROUP), size[1].div_ceil(GROUP)];
 
+    #[cfg(feature = "diagnostics")]
+    let mut dump = (dump_asked() && PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_none()).then(Vec::new);
+    #[cfg(feature = "diagnostics")]
+    if let Some(copies) = dump.as_mut() {
+        copy_out(device, l, &[("radiance-in", &radiance), ("hit", &hit)], copies);
+    }
+
     // 1. Pack.
     let around: Vec<[crate::barriers::Texture; 2]> = owned.packed().iter().map(|t| crate::barriers::srv_to_uav_around(t)).collect();
     list.note_gpu_work();
@@ -1019,6 +1104,26 @@ pub(crate) fn denoise(list: &HostList, found: &[Option<usize>; SPATIAL_SLOTS.len
         l.Dispatch(groups[0], groups[1], 1);
     }
     crate::barriers::record_textures(l, &[radiance_around[1]]);
+    #[cfg(feature = "diagnostics")]
+    if let Some(mut copies) = dump {
+        copy_out(
+            device,
+            l,
+            &[
+                ("signal", &owned.signal),
+                ("depth", &owned.depth),
+                ("vectors", &owned.vectors),
+                ("normals", &owned.normals),
+                ("specular", &owned.specular),
+                ("diffuse", &owned.diffuse),
+                ("denoised", &owned.denoised),
+                ("radiance-out", &radiance),
+            ],
+            &mut copies,
+        );
+        tracing::info!(frame, "FSR Ray Regeneration: this frame's textures copied for the dump");
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending { frame, copies });
+    }
 
     let n = DENOISED.fetch_add(1, Relaxed) + 1;
     if [1, 600, 6000].contains(&n) {
@@ -1033,4 +1138,87 @@ pub(crate) fn denoise(list: &HostList, found: &[Option<usize>; SPATIAL_SLOTS.len
         );
     }
     true
+}
+
+// Diagnostics: the raw dump. A file named `rrgen` in the capture folder (`LARP_CAPTURE`): the
+// next denoised frame copies the title's radiance and hit distance as given, the pack's six
+// outputs, the denoiser's output and the radiance as written back into readback buffers on
+// the same list; eight frames later (the list has run) they are written to the folder as
+// `rrgen-<frame>-<name>-<w>x<h>-f<format>.raw`, rows packed, and the file is removed.
+
+#[cfg(feature = "diagnostics")]
+struct Pending {
+    frame: u64,
+    copies: Vec<(&'static str, ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, [u32; 2])>,
+}
+// SAFETY: readback buffers; reached under `PENDING`'s lock.
+#[cfg(feature = "diagnostics")]
+unsafe impl Send for Pending {}
+
+#[cfg(feature = "diagnostics")]
+static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
+
+/// Whether this frame's textures are dumped: the file `rrgen` was there (it is taken).
+#[cfg(feature = "diagnostics")]
+fn dump_asked() -> bool {
+    crate::capture::folder().is_some_and(|f| std::fs::remove_file(f.join("rrgen")).is_ok())
+}
+
+/// Records copies of `textures` (each in the shader-resource layout) into readback buffers.
+#[cfg(feature = "diagnostics")]
+fn copy_out(
+    device: &ID3D12Device,
+    l: &ID3D12GraphicsCommandList,
+    textures: &[(&'static str, &ID3D12Resource)],
+    into: &mut Vec<(&'static str, ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, [u32; 2])>,
+) {
+    use crate::barriers::{ACCESS_COPY_SOURCE, LAYOUT_SHADER_RESOURCE, WHOLE, around, record_textures};
+    for &(name, t) in textures {
+        let [there, back] = around(t, WHOLE, LAYOUT_SHADER_RESOURCE, ACCESS_COPY_SOURCE);
+        record_textures(l, &[there]);
+        if let Some((buffer, footprint)) = crate::capture::read_back(device, l, t) {
+            // SAFETY: a live resource.
+            let d = unsafe { t.GetDesc() };
+            into.push((name, buffer, footprint, [d.Width as u32, d.Height]));
+        }
+        record_textures(l, &[back]);
+    }
+}
+
+/// Writes a dump whose list has run (eight frames on), if one waits.
+#[cfg(feature = "diagnostics")]
+fn write_pending(frame: u64) {
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if pending.as_ref().is_none_or(|p| frame < p.frame + 8) {
+        return;
+    }
+    let Some(p) = pending.take() else { return };
+    let Some(folder) = crate::capture::folder() else { return };
+    for (name, buffer, footprint, size) in p.copies {
+        let f = footprint.Footprint;
+        let texel = match f.Format {
+            DXGI_FORMAT_R16G16B16A16_FLOAT => 8,
+            _ => 4,
+        };
+        let row = size[0] as usize * texel;
+        let mut data = std::ptr::null_mut();
+        // SAFETY: the list that copied into the buffer has run; the mapping spans its rows.
+        unsafe {
+            if buffer.Map(0, None, Some(&mut data)).is_err() {
+                continue;
+            }
+            let pitch = f.RowPitch as usize;
+            let all = std::slice::from_raw_parts(data.cast::<u8>(), pitch * (size[1] as usize - 1) + row);
+            let mut packed = Vec::with_capacity(row * size[1] as usize);
+            for y in 0..size[1] as usize {
+                packed.extend_from_slice(&all[y * pitch..y * pitch + row]);
+            }
+            buffer.Unmap(0, None);
+            let path = folder.join(format!("rrgen-{}-{name}-{}x{}-f{}.raw", p.frame, size[0], size[1], f.Format.0));
+            match std::fs::write(&path, &packed) {
+                Ok(()) => tracing::info!(path = %path.display(), "FSR Ray Regeneration: dumped"),
+                Err(e) => tracing::warn!(path = %path.display(), "FSR Ray Regeneration: dump failed: {e}"),
+            }
+        }
+    }
 }
