@@ -2150,6 +2150,7 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         // always reports AMD and is not the host's adapter.
         larp_shader::emit::set_host_nvidia(nvidia);
         larp_shader::emit::set_host_amd(amd);
+        larp_shader::emit::set_host_wine(on_wine());
         larp_shader::emit::set_host_rdna2(rdna2);
         if amd {
             crate::pipeline::set_glass_safe_device(desc.DeviceId);

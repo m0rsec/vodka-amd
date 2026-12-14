@@ -2819,6 +2819,25 @@ pub fn host_is_amd() -> bool {
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static HOST_WINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator whether it runs under Wine (Proton), where the title's shaders reach
+/// the GPU through vkd3d-proton and the host's Vulkan driver, not AMD's Windows compiler.
+pub fn set_host_wine(on: bool) {
+    HOST_WINE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether [`set_host_wine`] said we run under Wine.
+pub fn host_is_wine() -> bool {
+    HOST_WINE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the forms that work around AMD's Windows driver (`amdxc64.dll` crashes and device
+/// losses) are wanted by default: on AMD hosts, not under Wine, where that driver is not used.
+pub fn amd_windows_driver() -> bool {
+    host_is_amd() && !host_is_wine()
+}
+
 static HOST_RDNA2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Tells the translator whether the host GPU is an RX 6000 card (RDNA 2,
@@ -2842,12 +2861,22 @@ fn amd_switch(name: &str) -> bool {
     }
 }
 
+/// As [`amd_switch`], for a form that works around AMD's Windows driver: off under Wine
+/// ([`amd_windows_driver`]) unless `name` says `1`.
+fn amd_windows_switch(name: &str) -> bool {
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => amd_windows_driver(),
+    }
+}
+
 /// `LARP_PLAIN_INTS`: bit fields, 24-bit multiply-adds and high products as shifts, masks and
 /// 64-bit multiplies (as larp writes them), not as `Ubfe`, `Ibfe`, `UMad`, `IMad`, `UMul`
 /// and `IMul`: with those, `amdxc64` crashed compiling the ray tracing resolve programs
-/// (`+0xe8f875`, a write to `0x2000000c`; RX 7900 XTX).
+/// (`+0xe8f875`, a write to `0x2000000c`; RX 7900 XTX). Off under Wine ([`amd_windows_switch`]).
 pub fn plain_ints_enabled() -> bool {
-    amd_switch("LARP_PLAIN_INTS")
+    amd_windows_switch("LARP_PLAIN_INTS")
 }
 
 /// `LARP_COHERENT_VIEWS` (larp #1119): the UAVs of a compute program that hands data between
@@ -2866,9 +2895,9 @@ pub fn bvh_fences_enabled() -> bool {
 /// `LARP_HEAP_FIRST_LANE`: a pixel shader's uniform descriptor index that is not a constant is
 /// read from the first lane before its clamp. On Windows `amdxc64.dll` (RDNA 2 to 4, larp
 /// #151, #636) can otherwise make an address outside the view heap of it and lose the device
-/// (`0x887A0006`). From iceboerg00/larp-amd `5d7f95f`.
+/// (`0x887A0006`). From iceboerg00/larp-amd `5d7f95f`. Off under Wine ([`amd_windows_switch`]).
 pub fn heap_first_lane_enabled() -> bool {
-    amd_switch("LARP_HEAP_FIRST_LANE")
+    amd_windows_switch("LARP_HEAP_FIRST_LANE")
 }
 
 /// Tells the translator that the host GPU is NVIDIA (enables opt-in bit-exact NVIDIA

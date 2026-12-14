@@ -185,6 +185,10 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
 pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
     if larp_shader::emit::host_is_amd() {
         hash.update(b"amd");
+        // Under Wine the Windows-driver forms are off by default (`amd_windows_driver`).
+        if !larp_shader::emit::amd_windows_driver() {
+            hash.update(b"amd-wine");
+        }
         if let Some(value) = larp_shader::emit::kills_go_on_key() {
             hash.update(b"LARP_KILLS_GO_ON=");
             hash.update(value.as_bytes());
