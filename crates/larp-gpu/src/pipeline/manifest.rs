@@ -186,6 +186,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ALIAS_WHOLE",
     "LARP_ALIAS_SHARE_MIN",
     "LARP_LATEWARP_PATH",
+    // vodka-amd: streaming knobs from vodka-rdna ff63505.
+    "LARP_TEXEVENT_THREADS",
+    "LARP_STAGING_IDLE_MS",
+    "LARP_DSTORAGE_STAGING_MB",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];

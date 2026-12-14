@@ -231,11 +231,40 @@ extern "system" fn create_queue(
     )
 }
 
+/// vodka-amd (from vodka-rdna ff63505): `LARP_DSTORAGE_STAGING_MB` (16 to 1024), the
+/// staging size in place of the title's and the RAM floor's.
+fn staging_override() -> Option<u64> {
+    static OVERRIDE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *OVERRIDE.get_or_init(|| {
+        std::env::var("LARP_DSTORAGE_STAGING_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|mb| mb.clamp(16, 1024) << 20)
+    })
+}
+
+/// vodka-amd (from vodka-rdna ff63505): a staging floor by RAM, so the bursts of an area
+/// load are not held to the console's 32 MiB on a PC with the memory for more.
+fn staging_floor(ram_gib: Option<u64>) -> u64 {
+    match ram_gib {
+        Some(gb) if gb >= 20 => 128 << 20,
+        Some(gb) if gb >= 14 => 64 << 20,
+        Some(_) => STAGING,
+        None => 64 << 20,
+    }
+}
+
+/// The staging size the scheduler works with for the title's `size`.
+fn effective_staging(size: u64) -> u64 {
+    staging_override().unwrap_or_else(|| size.max(staging_floor(total_ram_gib())))
+}
+
 /// The title asks for 32 MiB and stops if this fails.
 extern "system" fn set_staging_buffer_size(_: Factory, size: u32) -> HRESULT {
-    tracing::debug!(size, "dstorage: staging buffer size");
+    let effective = effective_staging(u64::from(size));
+    tracing::debug!(requested = size, effective, "dstorage: staging buffer size");
     if let Some(scheduler) = scheduler() {
-        scheduler.set_staging(u64::from(size));
+        scheduler.set_staging(effective);
     }
     S_OK
 }
@@ -522,7 +551,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     next_id: 0,
                     next_seq: 0,
                     staged: 0,
-                    staging: STAGING,
+                    staging: effective_staging(STAGING),
                     starved: false,
                     clock: [0; 4],
                     now: 0,
