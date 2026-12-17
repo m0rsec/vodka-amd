@@ -223,6 +223,14 @@ pub(crate) const FAST_FP: u32 = 512;
 /// multiply elsewhere as programs without a check do.
 pub(crate) const CLASS_CONE_MUL: u32 = 16384;
 
+/// With [`FAST_FP`]: the fast-math flags leave out `nnan` and `ninf`
+/// (`0x19` in place of `0x1f`), so NaN/Inf guards stay. The default on AMD
+/// cards outside the RX 9000 allowlist, with [`FAST_FP`] on and the legacy
+/// multiply passes off: VGLALALA/vodka-rdna 72a4ee1 (v1.4.0) found this form
+/// free of the black lighting patches that full fast math gave there, while
+/// keeping most of [`FAST_FP`]'s speed (8-15% GPU time by their count).
+pub(crate) const SAFE_FP_FLAGS: u32 = 32768;
+
 static RX_9000: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // VGLALALA, vodka-rdna #76. Keep v0.7.0's default pass mask on the
@@ -245,9 +253,10 @@ pub fn host_rx_9000() -> bool {
 
 /// The lowering and clean-up passes that run before DXIL is written.
 /// `LARP_SHADER_OPT`:
-/// - unset: every pass except fast floating-point math on AMD devices
-///   outside the RX 9000 allowlist. `LARP_AMD_FAST_FP=0/1` overrides both
-///   fast passes on AMD.
+/// - unset: every pass on NVIDIA and the RX 9000 allowlist. Other AMD
+///   devices take fast float math in its NaN/Inf-safe form (512 with 32768,
+///   no 256 or 16384). `LARP_AMD_FAST_FP=1` gives AMD every pass,
+///   `LARP_AMD_FAST_FP=0` strict float math (no 256, 512 or 16384).
 /// - `0`: disable all optional passes.
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
 ///   and identities, 4 one instruction for one value, 8 what a branch taken
@@ -268,6 +277,8 @@ pub fn host_rx_9000() -> bool {
 ///   4096 coalescing contiguous raw SRV loads (`WIDE`) and Wave32 cooperative
 ///   interval scan loop rewriting.
 ///   8192 raw SRV load reuse across write-free dominated blocks (`DOM_LOADS`).
+///   16384 [`CLASS_CONE_MUL`]. 32768 [`SAFE_FP_FLAGS`] (only in a mask asked
+///   for, or AMD's default).
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
@@ -314,8 +325,10 @@ fn lighting_override(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// Adapted from VGLALALA/vodka-rdna 91aa79c. Fast math can spread NaN/Inf
-/// through indirect lighting on Radeon. A valid explicit mask still wins.
+/// Adapted from VGLALALA/vodka-rdna 91aa79c and 72a4ee1. Full fast math can
+/// spread NaN/Inf through indirect lighting on Radeon; its NaN/Inf-safe form
+/// ([`SAFE_FP_FLAGS`]) is AMD's default, `LARP_AMD_FAST_FP=0` strict math.
+/// A valid explicit mask still wins.
 fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 {
     let parsed = value
         .map(str::trim)
@@ -323,13 +336,13 @@ fn shader_passes(value: Option<&str>, amd_fast: Option<&str>, amd: bool) -> u32 
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => v.parse().ok(),
         });
-    let all = bitcode::opt::ALL | FAST_MUL_LEGACY | FAST_FP | CLASS_CONE_MUL;
-    let default = if amd && lighting_override(amd_fast) != Some(true) {
-        all & !(FAST_FP | FAST_MUL_LEGACY | CLASS_CONE_MUL)
-    } else {
-        all
+    let full = bitcode::opt::ALL | FAST_MUL_LEGACY | FAST_FP | CLASS_CONE_MUL;
+    let default = match (amd, lighting_override(amd_fast)) {
+        (false, _) | (true, Some(true)) => full,
+        (true, Some(false)) => full & !(FAST_FP | FAST_MUL_LEGACY | CLASS_CONE_MUL),
+        (true, None) => (full & !(FAST_MUL_LEGACY | CLASS_CONE_MUL)) | SAFE_FP_FLAGS,
     };
-    parsed.map_or(default, |n| n & all)
+    parsed.map_or(default, |n| n & (full | SAFE_FP_FLAGS))
 }
 
 #[cfg(test)]
@@ -360,9 +373,16 @@ fn fast_fp_is_on_by_default_and_can_be_disabled() {
 fn amd_lighting_masks_only_fast_math_unless_explicitly_requested() {
     let all = shader_passes(None, None, false);
     let strict = all & !(FAST_FP | FAST_MUL_LEGACY | CLASS_CONE_MUL);
+    let safe = (all & !(FAST_MUL_LEGACY | CLASS_CONE_MUL)) | SAFE_FP_FLAGS;
     assert_ne!(strict, all);
+    assert_eq!(all & SAFE_FP_FLAGS, 0);
+    assert_ne!(safe & FAST_FP, 0);
     for mask in [None, Some(""), Some("bogus")] {
-        for fast in [None, Some("0"), Some(" OFF "), Some("false"), Some("typo")] {
+        for fast in [None, Some("typo")] {
+            assert_eq!(shader_passes(mask, fast, true), safe);
+            assert_eq!(shader_passes(mask, fast, false), all);
+        }
+        for fast in [Some("0"), Some(" OFF "), Some("false")] {
             assert_eq!(shader_passes(mask, fast, true), strict);
             assert_eq!(shader_passes(mask, fast, false), all);
         }
@@ -373,6 +393,8 @@ fn amd_lighting_masks_only_fast_math_unless_explicitly_requested() {
     assert_eq!(shader_passes(Some("0"), Some("1"), true), 0);
     assert_eq!(shader_passes(Some("0x300"), None, true), FAST_FP | FAST_MUL_LEGACY);
     assert_eq!(shader_passes(Some("512"), Some("0"), true), FAST_FP);
+    assert_eq!(shader_passes(Some("0x8200"), None, false), FAST_FP | SAFE_FP_FLAGS);
+    assert_eq!(shader_passes(Some("0x10000"), None, true), 0);
 }
 
 #[test]

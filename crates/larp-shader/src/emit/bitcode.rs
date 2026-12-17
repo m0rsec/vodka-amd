@@ -329,6 +329,9 @@ pub(crate) struct Module {
     mds: Vec<MdDef>,
     named: Vec<(String, Vec<Md>)>,
     fast_fp: bool,
+    /// With `fast_fp`: write `0x19` (`UnsafeAlgebra | nsz | arcp`) in place
+    /// of `0x1f`, leaving out `nnan` and `ninf` (`super::SAFE_FP_FLAGS`).
+    safe_fp_flags: bool,
     /// Output signature IDs whose arithmetic must stay strictly IEEE-exact
     /// (`SV_Position`, `SV_Depth*`, `SV_ClipDistance`, `SV_CullDistance`) so
     /// depth prepass and G-buffer passes match bit-for-bit (`DepthFunc = EQUAL`).
@@ -555,6 +558,12 @@ impl Module {
     /// instructions and fast-math algebraic folding in [`Module::optimise`].
     pub fn set_fast_fp(&mut self, on: bool) {
         self.fast_fp = on;
+    }
+
+    /// Leaves `nnan` and `ninf` out of the fast-math flags [`Module::set_fast_fp`]
+    /// writes (`0x19` in place of `0x1f`).
+    pub fn set_safe_fp_flags(&mut self, on: bool) {
+        self.safe_fp_flags = on;
     }
 
     /// Marks output signature IDs whose backward dataflow cone must stay
@@ -2294,7 +2303,12 @@ impl Module {
                             && matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
                             && matches!(op, Bin::Add | Bin::Sub | Bin::Mul | Bin::SDiv)
                         {
-                            w.record(2, &[rel(*a), rel(*b), op.code(), 0x1f]);
+                            // NaN/Inf-safe form on AMD's default (`SAFE_FP_FLAGS`):
+                            // without `nnan`/`ninf`, NaN/Inf guards stay and do not
+                            // spread black patches through indirect lighting
+                            // (VGLALALA/vodka-rdna 72a4ee1).
+                            let fmf = if self.safe_fp_flags { 0x19 } else { 0x1f };
+                            w.record(2, &[rel(*a), rel(*b), op.code(), fmf]);
                         } else {
                             w.record(2, &[rel(*a), rel(*b), op.code()]);
                         }
